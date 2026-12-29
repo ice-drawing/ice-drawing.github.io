@@ -62,7 +62,7 @@ export async function packTests(plugin, check) {
   check('shard cache bounded', most <= 2e6 && pack.shards.size < 20, `${pack.shards.size} shards, ${most} bytes`);
   pack.cacheLimit = 8e6;
   const el = document.createElement('span');
-  await pack.draw(el, { ...bySh[0], shard: undefined }, false);
+  await pack.draw(el, { ...bySh[0], shard: undefined, svg: 'https://pack.invalid/absent.svg' }, false);
   check('artwork outside the shards shows a mark', el.textContent === '▯' && el.classList.contains('noart'));
 
   const tab = plugin.tab;

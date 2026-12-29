@@ -47,6 +47,14 @@ window.run = async () => {
   check('lazy registry', plugin.loaded?.all.length > 79000, `${plugin.loaded?.all.length}`);
   await wait(() => el.querySelector('.layer.svg.inline svg') && el.querySelector('.layer.img img'));
   check('block renders', !el.querySelector('.unknown, button'));
+  const again = document.body.createDiv();  // as after an edit: no waiting for artwork already in memory
+  plugin.processor('{maki/cafe} {openmoji/ice:red}', again, { addChild: c => c.onload() });
+  check('redraw has art at once', !!again.querySelector('.layer.svg.inline svg') && !!again.querySelector('.layer.img img'));
+  plugin.pack.shards.clear(); plugin.pack.cached = 0;  // as when a text needs more shards than are kept
+  again.empty();
+  plugin.processor('{maki/cafe} {openmoji/ice:red}', again, { addChild: c => c.onload() });
+  check('redraw without the shards', !!again.querySelector('.layer.svg.inline svg') && !!again.querySelector('.layer.img img'));
+  again.remove();
 
   const s = plugin.suggest;
   const type = async (line, ch, shift) => {

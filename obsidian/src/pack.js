@@ -15,6 +15,7 @@ const FORMAT = 2;
 const WORKERS = 4;
 const TIMEOUT = 90000;
 const CACHE_BYTES = 8e6;  // parsed shards kept in memory, by file size (all of them would be ~90 MB)
+const ART_CACHE_CHARS = 4e6;  // single glyphs' SVG text, for drawing again without their shards
 const VIRTUAL = 'https://pack.invalid/';  // stands for the pack folder in the registry's URLs; never fetched
 
 export class Cancelled extends Error { constructor() { super('cancelled'); this.name = 'Cancelled'; } }
@@ -28,6 +29,7 @@ const hash = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-2
 export class Pack {
   constructor(adapter, dir) {
     this.adapter = adapter; this.dir = `${dir}/pack`; this.cacheLimit = CACHE_BYTES;
+    this.drawn = new Map(); this.drawnSize = 0;  // URL -> SVG text, least recently used first
     this.files = {};  // of the loaded registry: site path -> {f, n}
     this.shards = new Map(); this.cached = 0;  // least recently used first
     this.waiting = new Map();  // element -> glyph, not yet scrolled into view
@@ -273,7 +275,17 @@ export class Pack {
     return registry;
   }
 
-  clearCache() { this.shards.clear(); this.cached = 0; }
+  clearCache() { this.shards.clear(); this.cached = 0; this.drawn.clear(); this.drawnSize = 0; }
+
+  keep(url, text) {
+    const old = this.drawn.get(url);
+    if (old !== undefined) { this.drawn.delete(url); this.drawnSize -= old.length; }
+    this.drawn.set(url, text); this.drawnSize += text.length;
+    for (const [key, t] of this.drawn) {
+      if (this.drawnSize <= ART_CACHE_CHARS) break;
+      this.drawn.delete(key); this.drawnSize -= t.length;
+    }
+  }
 
   // The shard's SVGs by URL. Least recently used shards are dropped beyond cacheLimit.
   shard({ url, root }) {
@@ -284,7 +296,7 @@ export class Pack {
     entry = { size: rec.n ?? 4e5 };
     entry.svgs = this.adapter.read(rec.f)
       .then(t => new Map(Object.entries(JSON.parse(t)).map(([k, svg]) => [new URL(k, root).href, svg])));
-    entry.svgs.catch(() => { if (this.shards.get(url) === entry) { this.shards.delete(url); this.cached -= entry.size; } });
+    entry.svgs.then(svgs => { entry.loaded = svgs; }, () => { if (this.shards.get(url) === entry) { this.shards.delete(url); this.cached -= entry.size; } });
     this.shards.set(url, entry);
     this.cached += entry.size;
     for (const [key, old] of this.shards) {
@@ -317,10 +329,19 @@ export class Pack {
   }
 
   // SVG text goes into data: URLs or inline, so there are no blob URLs to free.
-  async draw(el, g, inline) {
-    let text;
-    try { text = g.shard && (await this.shard(g.shard)).get(g.svg); }
-    catch (e) { console.warn('ice-drawing: art', g.id, e); }
+  // Artwork already in memory is filled in at once: Obsidian draws a block afresh after each edit, and artwork
+  // arriving even a moment later blinks. A long text can need more shards than the cache holds, so each glyph's
+  // own artwork is remembered too.
+  draw(el, g, inline) {
+    const known = this.drawn.get(g.svg) ?? (g.shard && this.shards.get(g.shard.url)?.loaded?.get(g.svg));
+    if (known !== undefined) return this.fill(el, g, inline, known);
+    return (g.shard ? this.shard(g.shard) : Promise.resolve()).then(
+      loaded => this.fill(el, g, inline, loaded?.get(g.svg)),
+      e => { console.warn('ice-drawing: art', g.id, e); this.fill(el, g, inline); });
+  }
+
+  fill(el, g, inline, text) {
+    if (text) this.keep(g.svg, text);
     const html = text && inline && !g.multicolor && prepareSvg(text);
     if (!text || (inline && !g.multicolor && !html)) {  // artwork that isn't in the pack: say so, don't leave a gap
       el.className = 'layer noart'; el.textContent = '▯'; el.title = `${g.source}/${g.id}: no artwork`;
@@ -328,7 +349,7 @@ export class Pack {
     }
     const dataUrl = () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
     if (g.multicolor) {
-      const im = new Image(); im.src = dataUrl(); im.alt = g.name; el.replaceChildren(im);
+      const im = new Image(); im.decoding = 'sync'; im.src = dataUrl(); im.alt = g.name; el.replaceChildren(im);
     } else if (inline) {
       const t = document.createElement('template'); t.innerHTML = html;
       el.replaceChildren(t.content); el.classList.add('inline');
