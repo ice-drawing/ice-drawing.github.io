@@ -20,11 +20,30 @@ export function iceBlockAt(count, getLine, line) {
   return fence && ice && line >= open ? { open, close: count } : null;
 }
 
-// A block's source without the quote markers its lines carry.
-export function blockSource(getLine, { open, close }) {
+// How many characters of quote markers line `i` of the block carries.
+export function quoteLength(getLine, { open }, i) {
   const depth = (/^(?:\s*>)*/.exec(getLine(open))[0].match(/>/g) || []).length;
-  const strip = new RegExp(`^(?:\\s*>){0,${depth}} ?`);
+  return depth ? new RegExp(`^(?:\\s*>){0,${depth}} ?`).exec(getLine(i))[0].length : 0;
+}
+
+// A block's source without the quote markers its lines carry.
+export function blockSource(getLine, block) {
   const lines = [];
-  for (let i = open + 1; i < close; i++) lines.push(depth ? getLine(i).replace(strip, '') : getLine(i));
+  for (let i = block.open + 1; i < block.close; i++) lines.push(getLine(i).slice(quoteLength(getLine, block, i)));
   return lines.join('\n');
+}
+
+// Between editor positions {line, ch} and offsets into blockSource().
+export function toOffset(getLine, block, { line, ch }) {
+  let offset = 0;
+  for (let i = block.open + 1; i < line; i++) offset += getLine(i).length - quoteLength(getLine, block, i) + 1;
+  return offset + Math.max(0, ch - quoteLength(getLine, block, line));
+}
+
+export function toPosition(getLine, block, offset) {
+  for (let line = block.open + 1; ; line++) {
+    const quote = quoteLength(getLine, block, line), length = getLine(line).length - quote;
+    if (offset <= length || line + 1 >= block.close) return { line, ch: quote + Math.min(offset, length) };
+    offset -= length + 1;
+  }
 }

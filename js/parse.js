@@ -14,20 +14,23 @@
 // <a href="…">, </a>, <ruby>, <rt>, and their closers. Anything else starting with "<" is plain text.
 const TAG = /^<(\/?)(a|ruby|rt)(?:\s+href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?\s*>/i;
 
+// Tokens say where they came from: glyphs and tags have {at, end} offsets into the text, and text tokens have
+// `spans`, an [at, end] for each UTF-16 unit of their text (which skips spaces and shortens {{, }} and {sp}).
 export function tokenize(text) {
   const out = [];
-  let buf = '';
-  const flush = () => { if (buf) { out.push({ type: 'text', text: buf }); buf = ''; } };
+  let buf = '', spans = [];
+  const flush = () => { if (buf) { out.push({ type: 'text', text: buf, spans }); buf = ''; spans = []; } };
+  const put = (c, at, end) => { buf += c; spans.push([at, end]); };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (c === '{' && text[i + 1] === '{') { buf += '{'; i++; continue; }
-    if (c === '}' && text[i + 1] === '}') { buf += '}'; i++; continue; }
+    if (c === '{' && text[i + 1] === '{') { put('{', i, i + 2); i++; continue; }
+    if (c === '}' && text[i + 1] === '}') { put('}', i, i + 2); i++; continue; }
     if (c === '<') {
       const m = TAG.exec(text.slice(i, i + 600));
       if (m) {
         flush();
         const close = !!m[1], tag = m[2].toLowerCase();
-        out.push({ type: 'tag', tag, close, raw: m[0], href: close ? '' : (m[3] ?? m[4] ?? m[5] ?? '') });
+        out.push({ type: 'tag', tag, close, raw: m[0], href: close ? '' : (m[3] ?? m[4] ?? m[5] ?? ''), at: i, end: i + m[0].length });
         i += m[0].length - 1; continue;
       }
     }
@@ -35,15 +38,15 @@ export function tokenize(text) {
     if (c === '{') {
       const end = text.indexOf('}', i + 1);
       const nl = text.indexOf('\n', i + 1);
-      if (end < 0 || (nl >= 0 && nl < end)) { buf += c; continue; } // unclosed: plain text
+      if (end < 0 || (nl >= 0 && nl < end)) { put(c, i, i + 1); continue; } // unclosed: plain text
       const inner = text.slice(i + 1, end).trim().toLowerCase();
-      if (inner === 'sp' || inner === 'nbsp') { buf += '\u00a0'; i = end; continue; }
+      if (inner === 'sp' || inner === 'nbsp') { put('\u00a0', i, end + 1); i = end; continue; }
       flush();
-      out.push({ type: 'glyph', spec: text.slice(i + 1, end), ...parseSpec(text.slice(i + 1, end)) });
+      out.push({ type: 'glyph', spec: text.slice(i + 1, end), ...parseSpec(text.slice(i + 1, end)), at: i, end: end + 1 });
       i = end;
       continue;
     }
-    buf += c;
+    put(c, i, i + 1);
   }
   flush();
   return out;

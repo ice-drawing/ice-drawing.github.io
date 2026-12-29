@@ -16,7 +16,8 @@ Live Preview whenever the cursor is outside it. The rest of the note is left alo
 - **Autocomplete:** inside a block, type `{` and a word, then pick a suggestion. A bare `{` offers recent glyphs.
   Emoji and symbols go in as the character itself; with a keyboard, Shift+Enter writes `{name}` instead.
 - **Glyph explorer:** search or browse every set and insert at the cursor, several glyphs in a row. It shows a live
-  preview of the block you're in, and has a ⌫ button.
+  preview of the block you're in. Tap the preview to move the cursor there; ◀ ▶ step through the text, and there
+  are keys for a space, a line break and delete.
 - **Insert ice block** (a command) starts a new block.
 
 **On desktop** (and iPad), open the explorer from the ribbon icon or the **Open glyph explorer** command. It sits

@@ -120,5 +120,7 @@ and `setArtLoader` in `render.js`.
 - **All artwork comes from the SVG shards**, so the pack is hundreds of files, not tens of thousands. The registry's URLs point
   at a fake host (`pack.invalid`) that only names files within the pack; they must never reach CSS or `<img>`.
 - **`data:` URLs and inline SVG, not blob URLs**, so there is nothing to free when views close.
+- **The explorer's preview is where the cursor is moved:** editing is mostly done there, without the keyboard.
+  `tokenize` records source offsets, and the preview marks each glyph and character with them.
 - **The phone explorer is a modal** that holds the editor it was opened from, and inserts with `replaceRange`
   without focusing it, so the keyboard stays away during multiple picks.

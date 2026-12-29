@@ -2,7 +2,7 @@ import Plugin from '../src/main.js';
 import { MarkdownView, notices } from './obsidian-shim.js';
 import { memoryAdapter, packTests } from './packs.js';
 import './measure.js';
-import { iceBlockAt, blockSource } from '../src/fences.js';
+import { iceBlockAt, blockSource, toOffset, toPosition } from '../src/fences.js';
 
 function editorFor(text) {
   let lines = text.split('\n'), cur = { line: 0, ch: 0 };
@@ -33,6 +33,8 @@ window.run = async () => {
 
   const doc = ['````md', '```ice', 'x', '```', '````', '> ```ice', '> {a}', '> ```', '~~~ice', 'y'];
   const at = l => iceBlockAt(doc.length, i => doc[i], l);
+  const q1 = ['> ```ice', '> a {b}', '> cd', '> ```'], quoted = i => q1[i], qb = iceBlockAt(4, quoted, 1);
+  check('quoted offsets', toOffset(quoted, qb, { line: 2, ch: 3 }) === 7 && toPosition(quoted, qb, 7).line === 2 && toPosition(quoted, qb, 7).ch === 3);
   check('fences', !at(2) && at(6)?.open === 5 && at(9)?.close === 10 && blockSource(i => doc[i], at(6)) === '{a}');
 
   const el = document.body.createDiv();
@@ -78,6 +80,30 @@ window.run = async () => {
   m.querySelector('.ice-del').click();
   check('⌫ removes whole glyph', editor.getLine(3).match(/cafe/g).length === 2, editor.getLine(3));
   check('explorer preview + credits', m.querySelectorAll('.ice-preview .g').length >= 3 && !!m.querySelector('.ice-preview .credits li'));
+  const pv = m.querySelector('.ice-preview'), kept = pv.querySelector('.g');
+  cell.click();
+  check('re-render keeps drawn glyphs', kept.isConnected);
+  m.querySelector('.ice-del').click();
+  // Emoji are bare characters in the text, and must count when finding the cursor in the preview.
+  const saved = editor.getValue(), back = editor.getCursor();
+  editor.replaceRange('🍎\n'.repeat(30), { line: 3, ch: 0 });
+  editor.setCursor({ line: 23, ch: 2 });
+  cell.click();
+  const caretSeen = () => { const c = pv.querySelector('.ice-caret').getBoundingClientRect(), box = pv.getBoundingClientRect(); return c.top >= box.top - 1 && c.bottom <= box.bottom + 1; };
+  check('preview follows cursor among emoji', caretSeen());
+  const tap = (u, f) => { const r = u.getClientRects()[0]; u.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * f, clientY: r.top + r.height / 2 })); };
+  const cursor = () => `${editor.getCursor().line}:${editor.getCursor().ch}`;
+  const apple = () => pv.querySelectorAll('.ch')[20];  // on line 3 + 19 or so
+  tap(apple(), 0.2); const first = editor.getCursor();
+  tap(apple(), 0.8); const second = editor.getCursor();
+  check('tap places cursor', first.line === second.line && second.ch - first.ch === 2 && caretSeen(), `${first.line}:${first.ch} ${cursor()}`);
+  m.querySelector('.ice-left').click(); const l = cursor();
+  m.querySelector('.ice-right').click();
+  check('◀ ▶ step', l === `${first.line}:${first.ch}` && cursor() === `${second.line}:${second.ch}`, `${l} ${cursor()}`);
+  m.querySelector('.ice-space').click(); m.querySelector('.ice-enter').click();
+  check('space and newline', editor.getLine(second.line) === '🍎{sp}' && cursor() === `${second.line + 1}:0`, editor.getLine(second.line));
+  editor.replaceRange(saved, { line: 0, ch: 0 }, editor.offsetToPos(editor.getValue().length));
+  editor.setCursor(back);
   await wait(() => m.querySelector('.cell .layer.svg[style*="--src"], .cell .layer.img img'));
   check('grid art', true);
   editor.setCursor({ line: 1, ch: 0 });

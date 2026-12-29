@@ -1,11 +1,11 @@
-// The glyph explorer: live preview of the block at the cursor, ⌫, and the web app's browse panel.
+// The glyph explorer: live preview of the block at the cursor (tap it to move the cursor), editing keys, and the web app's browse panel.
 // Hosted by a sidebar view on desktop and a modal on phones (main.js).
 import { tokenize } from '../../js/parse.js';
 import { renderTokens } from '../../js/render.js';
 import { renderCredits } from '../../js/credits.js';
 import { glyphRef, graphemes } from '../../js/glyphs.js';
 import { attachBrowser } from '../../js/browser.js';
-import { iceBlockAt, blockSource } from './fences.js';
+import { iceBlockAt, blockSource, quoteLength, toOffset, toPosition } from './fences.js';
 
 // target() returns the editor to write into, or null.
 export function mountExplorer(root, plugin, target) {
@@ -31,7 +31,10 @@ export function mountExplorer(root, plugin, target) {
   const preview = root.createDiv({ cls: 'ice-preview' });
   const bar = root.createDiv({ cls: 'ice-bar' });
   const status = bar.createSpan({ cls: 'ice-status' });
-  const del = bar.createEl('button', { text: '⌫', cls: 'ice-del', attr: { 'aria-label': 'Delete backwards' } });
+  const key = (text, label, cls) => bar.createEl('button', { text, cls, attr: { 'aria-label': label } });
+  const left = key('◀', 'Cursor back', 'ice-left'), right = key('▶', 'Cursor forward', 'ice-right');
+  const space = key('␣', 'Insert space', 'ice-space'), enter = key('↵', 'Insert line break', 'ice-enter');
+  const del = key('⌫', 'Delete backwards', 'ice-del');
   const body = root.createDiv({ cls: 'ice-body' });
   let registry = null, dead = false;
 
@@ -43,22 +46,95 @@ export function mountExplorer(root, plugin, target) {
     const editor = target(), block = editor && blockOf(editor);
     status.setText(!editor ? 'Open a note in editing view' : !block ? 'Cursor is not in an ice block'
       : onFence(editor, block) ? 'Cursor is on a ``` line' : '');
-    preview.empty();
-    if (!block) return;
+    if (!block) { preview.empty(); return; }
     const getLine = i => editor.getLine(i);
     const tokens = tokenize(blockSource(getLine, block));
-    preview.append(renderTokens(tokens, registry), renderCredits(tokens, registry));
-    // Keep the glyph at the cursor in sight.
-    const { line, ch } = editor.getCursor();
-    if (line <= block.open) return;
-    const upto = blockSource(i => i === line ? getLine(i).slice(0, ch) : getLine(i), { open: block.open, close: Math.min(line + 1, block.close) });
-    const n = tokenize(upto).filter(t => t.type === 'glyph').length;
-    const el = preview.querySelectorAll('.g, .unknown')[n - 1];
-    if (!el) return;
-    const p = preview.getBoundingClientRect(), r = el.getBoundingClientRect();
+    // Keep the glyph boxes already drawn (a new one would blink while its artwork loads) and the scroll position.
+    const reuse = new Map(), top = preview.scrollTop;
+    for (const el of preview.querySelectorAll('.g')) {
+      if (!reuse.has(el.dataset.spec)) reuse.set(el.dataset.spec, []);
+      reuse.get(el.dataset.spec).push(el);
+    }
+    const story = renderTokens(tokens, registry, { reuse, positions: true });
+    // Somewhere for the cursor to be after the last glyph, including on an empty last line.
+    const length = blockSource(getLine, block).length;
+    const tail = createTail(length);
+    const caret = document.createElement('div');
+    caret.className = 'ice-caret';
+    preview.replaceChildren(story, tail, renderCredits(tokens, registry), caret);
+    preview.scrollTop = top;
+    const cursor = editor.getCursor();
+    if (cursor.line <= block.open || cursor.line >= block.close) { caret.remove(); return; }
+    // Before the first thing that ends after the cursor.
+    const offset = toOffset(getLine, block, cursor);
+    const next = units().find(u => +u.dataset.end > offset) ?? tail;
+    const p = preview.getBoundingClientRect(), r = next.getClientRects()[0];
+    if (!r) return;
+    Object.assign(caret.style, { left: `${r.left - p.left + preview.scrollLeft}px`, top: `${r.top - p.top + preview.scrollTop}px`, height: `${r.height}px` });
+    // Keep it in sight.
     if (r.top < p.top) preview.scrollTop -= p.top - r.top + 8;
     else if (r.bottom > p.bottom) preview.scrollTop += r.bottom - p.bottom + 8;
   }
+
+  function createTail(length) {
+    const tail = document.createElement('span');
+    tail.textContent = '\u200b';
+    tail.dataset.at = length; tail.dataset.end = length + 1;
+    tail.className = 'ice-tail';
+    return tail;
+  }
+  const units = () => [...preview.querySelectorAll('[data-at]')];
+
+  function moveTo(editor, block, offset) {
+    editor.setCursor(toPosition(i => editor.getLine(i), block, offset));
+    editor.scrollIntoView({ from: editor.getCursor(), to: editor.getCursor() });
+    refresh();
+  }
+
+  // A tap puts the cursor before or after the nearest thing, whichever half was tapped.
+  preview.onclick = e => {
+    if (e.target.closest('.credits')) return;
+    e.preventDefault();  // links in the text are being edited, not followed
+    const editor = target(), block = editor && blockOf(editor);
+    if (!block) return;
+    let best = null;
+    for (const u of units()) {
+      const r = u.getClientRects()[0];
+      if (!r) continue;
+      const dy = Math.max(0, r.top - e.clientY, e.clientY - r.bottom), dx = Math.max(0, r.left - e.clientX, e.clientX - r.right);
+      if (!best || dy < best.dy || (dy === best.dy && dx < best.dx)) best = { u, r, dy, dx };
+    }
+    if (!best) return;
+    const { u, r } = best;
+    // Line breaks and the end have no width to speak of: the cursor goes before them.
+    const after = u !== preview.querySelector('.ice-tail') && u.textContent !== '\n' && e.clientX > r.left + r.width / 2;
+    moveTo(editor, block, +(after ? u.dataset.end : u.dataset.at));
+  };
+
+  // ◀ and ▶ step over one glyph or character.
+  function step(forward) {
+    const editor = writable(), block = editor && blockOf(editor);
+    if (!block) return;
+    const offset = toOffset(i => editor.getLine(i), block, editor.getCursor());
+    const list = units().filter(u => !u.classList.contains('ice-tail'));
+    const u = forward ? list.find(u => +u.dataset.end > offset) : list.findLast(u => +u.dataset.at < offset);
+    if (u) moveTo(editor, block, +(forward ? u.dataset.end : u.dataset.at));
+  }
+  left.onclick = () => step(false);
+  right.onclick = () => step(true);
+
+  // Type text over the selection.
+  function type(text) {
+    const editor = writable();
+    if (editor && blockOf(editor)) edit(editor, text, editor.getCursor('from'), editor.getCursor('to'));
+  }
+  space.onclick = () => type('{sp}');  // plain spaces aren't drawn
+  enter.onclick = () => {
+    const editor = writable(), block = editor && blockOf(editor);
+    if (!block) return;
+    const { line } = editor.getCursor('from');
+    type('\n' + editor.getLine(line).slice(0, quoteLength(i => editor.getLine(i), block, line)));
+  };
 
   function writable() {
     const editor = target();
@@ -90,12 +166,12 @@ export function mountExplorer(root, plugin, target) {
     let from = editor.getCursor('from');
     const to = editor.getCursor('to');
     if (from.line === to.line && from.ch === to.ch) {
-      const before = editor.getLine(from.line).slice(0, from.ch);
-      if (before) {  // a whole {glyph} or tag at once, else one character
+      const before = editor.getLine(from.line).slice(0, from.ch), block = blockOf(editor);
+      const quote = block ? quoteLength(i => editor.getLine(i), block, from.line) : 0;
+      if (before.length > quote) {  // a whole {glyph} or tag at once, else one character
         const last = before.match(/(?:\{[^{}\n]+\}|<[^<>\n]+>)$/)?.[0] ?? graphemes(before).pop();
         from = { line: from.line, ch: from.ch - last.length };
       } else {
-        const block = blockOf(editor);
         if (from.line === 0 || (block && from.line === block.open + 1)) return;
         from = { line: from.line - 1, ch: editor.getLine(from.line - 1).length };
       }
@@ -112,7 +188,7 @@ export function mountExplorer(root, plugin, target) {
     if (dead) return;
     if (!registry) {
       status.setText('');
-      del.hide();
+      for (const b of bar.querySelectorAll('button')) b.hide();
       plugin.downloadPrompt(body);
       return;
     }

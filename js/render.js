@@ -37,21 +37,31 @@ export function emojiChar(char, m) {
   return s;
 }
 
-export function renderTokens(tokens, registry, { fullwidth = true } = {}) {
+// positions: put each character in its own element, and mark it and each glyph with data-at and data-end, its
+// offsets in the source (see tokenize).
+// reuse: Map of spec -> glyph boxes from an earlier render with the same registry. They are moved into the result
+// instead of being drawn again, so artwork that loads asynchronously doesn't blink on a re-render.
+export function renderTokens(tokens, registry, { fullwidth = true, reuse, positions = false } = {}) {
   const frag = document.createDocumentFragment();
   const stack = [];  // open <a>/<ruby>/<rt> elements; content is appended to the innermost
   const add = n => (stack.length ? stack[stack.length - 1].el : frag).append(n);
   // Characters that are text glyphs (a pasted 🍎 or →) get the same tooltip as {apple}; the rest is plain text.
-  const addText = (text, inRt) => {
-    let buf = '';
-    const flush = () => { if (buf) add(fullwidth && !inRt ? toFullwidth(buf) : buf); buf = ''; };
+  const mark = (el, at, end) => { if (positions) { el.dataset.at = at; el.dataset.end = end; } return el; };
+  const addText = ({ text, spans }, inRt) => {
+    let buf = '', k = 0;
+    const wide = s => fullwidth && !inRt ? toFullwidth(s) : s;
+    const flush = () => { if (buf) add(wide(buf)); buf = ''; };
     for (const ch of graphemes(text)) {
+      const at = k;
+      k += ch.length;
       const g = !inRt && registry.forChar(ch);
-      if (!g) { buf += ch; continue; }
+      if (!g && !positions) { buf += ch; continue; }
       flush();
-      const s = document.createElement('span'); s.className = 'ch'; s.textContent = ch;
-      s.title = `${ch}  ${g.name} (From: ${g.source})`;
-      add(s);
+      const s = document.createElement('span');
+      s.className = g ? 'ch' : 'plain';
+      s.textContent = g ? ch : wide(ch);
+      if (g) s.title = `${ch}  ${g.name} (From: ${g.source})`;
+      add(positions ? mark(s, spans[at][0], spans[k - 1][1]) : s);
     }
     flush();
   };
@@ -67,17 +77,20 @@ export function renderTokens(tokens, registry, { fullwidth = true } = {}) {
       continue;
     }
     const inRt = stack.some(s => s.tag === 'rt');
-    if (t.type === 'text') { addText(t.text, inRt); continue; }
+    if (t.type === 'text') { addText(t, inRt); continue; }
     const glyphs = t.parts.map(p => registry.get(p.id));
     if (!glyphs.length || glyphs.some(g => !g)) {
       // While glyph sets are still arriving, a missing id may just not be loaded yet: show it quietly.
       const u = document.createElement('span'); u.className = registry.loading ? 'unknown pending' : 'unknown';
       u.textContent = `{${t.spec}}`;
-      u.title = registry.loading ? 'Loading glyphs…' : 'Unknown glyph id'; add(u); continue;
+      u.title = registry.loading ? 'Loading glyphs…' : 'Unknown glyph id'; add(mark(u, t.at, t.end)); continue;
     }
+    const old = reuse?.get(t.spec)?.pop();
+    if (old) { add(mark(old, t.at, t.end)); continue; }
     const mods = t.parts.map(p => readMods(p.mods));
     const unknown = mods.flatMap(m => m.unknown);
     const box = document.createElement('span'); box.className = 'g';
+    box.dataset.spec = t.spec;
     // Screen readers get the names only; inline SVGs and masks have no text, and a title on a span isn't read.
     box.setAttribute('role', 'img');
     box.setAttribute('aria-label', glyphs.map(g => g.name).join(', '));
@@ -104,7 +117,7 @@ export function renderTokens(tokens, registry, { fullwidth = true } = {}) {
       box.append(l);
     });
     for (const l of box.children) l.setAttribute('aria-hidden', 'true');  // the box's label speaks for them
-    add(box);
+    add(mark(box, t.at, t.end));
   }
   return frag;
 }
