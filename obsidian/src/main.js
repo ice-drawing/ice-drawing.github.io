@@ -210,7 +210,13 @@ class ExplorerView extends ItemView {
   getViewType() { return VIEW; }
   getDisplayText() { return 'Ice Drawing glyphs'; }
   getIcon() { return 'shapes'; }
-  async onOpen() { this.remount(); this.plugin.explorers.add(this); }
+  async onOpen() {
+    // Clicks here mustn't take focus from the note: Live Preview draws the block you're editing once it loses it.
+    // The search box is the exception, being for typing.
+    this.registerDomEvent(this.contentEl, 'mousedown', e => { if (!e.target.closest('input')) e.preventDefault(); });
+    this.remount();
+    this.plugin.explorers.add(this);
+  }
   async onClose() { this.plugin.explorers.delete(this); this.ui?.destroy(); }
   remount() { this.ui?.destroy(); this.ui = mountExplorer(this.contentEl, this.plugin, () => this.plugin.targetEditor()); }
   refresh() { this.ui?.refresh(); }
