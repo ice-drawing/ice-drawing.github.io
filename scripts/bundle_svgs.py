@@ -48,16 +48,20 @@ def ignored(paths):
     return {p for p in paths if any(p == i or (i.endswith("/") and p.startswith(i)) for i in _ignored)}
 
 
-def build(out):
-    """Write bundles/ and data/bundles.json under the directory `out` (the repository)."""
-    (out / "bundles").mkdir(parents=True)
-    (out / "data").mkdir(exist_ok=True)
+def build(out, local=False):
+    """Write bundles/ and data/bundles.json under the directory `out` (the repository). Returns the shard count.
+
+    With `local` (see bundle_local.py), instead pack only the gitignored sources, into `out` itself under
+    content-hashed names, and return (bundles, files) without writing a manifest."""
+    if not local:
+        (out / "bundles").mkdir(parents=True)
+        (out / "data").mkdir(exist_ok=True)
     sources = json.loads((ROOT / "data/sources.json").read_text(encoding="utf-8"))
     manifest, files = {}, {}
     for src in sources:
         url = (ROOT / "data" / src["url"]).resolve()
         rel_url = url.relative_to(ROOT).as_posix()
-        if not url.exists() or ignored([rel_url]): continue  # local-only sources, e.g. Noun Project
+        if not url.exists() or bool(ignored([rel_url])) != local: continue  # local-only sources, e.g. Noun Project
         files[rel_url] = stamp(url)
         text = url.read_bytes().decode("utf-8-sig")  # as a browser sees it: newlines kept, BOM dropped
         recs = records(text)
@@ -73,15 +77,17 @@ def build(out):
             f = recs[i].get("svg") or recs[i].get("file")
             p = (url.parent / f).resolve() if f else None
             if p and p.is_file() and p.is_relative_to(ROOT): paths[i] = p.relative_to(ROOT).as_posix()
-        skip = ignored(sorted(set(paths.values())))  # e.g. Noun Project artwork referenced from custom.json
+        skip = set() if local else ignored(sorted(set(paths.values())))  # e.g. Noun Project artwork referenced from custom.json
 
         which = ["-"] * len(recs)
         urls, shard, idx, size, prev = [], {}, [], 0, None
         def flush():
             nonlocal shard, idx, size
             if not shard: return
-            name = f"bundles/{src['id']}-{len(urls)}.json"
-            (out / name).write_text(json.dumps(shard, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            body = json.dumps(shard, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            name = (f"{src['id']}-{hashlib.sha256(body).hexdigest()[:16]}.json" if local
+                    else f"bundles/{src['id']}-{len(urls)}.json")
+            (out / name).write_bytes(body)
             for i in idx: which[i] = chr(0x100 + len(urls))
             files[name] = stamp(out / name)
             urls.append(name); shard, idx, size = {}, [], 0
@@ -96,6 +102,7 @@ def build(out):
         flush()
         if urls:
             manifest[src["id"]] = {"len": len(text.encode("utf-16-le")) // 2, "urls": urls, "of": "".join(which)}
+    if local: return manifest, files
     count = sum(len(m["urls"]) for m in manifest.values())
     (out / "data/bundles.json").write_text(json.dumps({**manifest, "files": files}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     return count

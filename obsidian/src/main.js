@@ -3,7 +3,7 @@ import { EditorView } from '@codemirror/view';
 import { tokenize } from '../../js/parse.js';
 import { renderTokens, setArtLoader } from '../../js/render.js';
 import { Registry } from '../../js/glyphs.js';
-import { Pack, Cancelled } from './pack.js';
+import { Pack, Cancelled, LOCAL } from './pack.js';
 import { GlyphSuggest } from './suggest.js';
 import { mountExplorer } from './explorer.js';
 
@@ -52,6 +52,16 @@ export default class IceDrawingPlugin extends Plugin {
         editor.setCursor({ line: line + (ch ? 2 : 1), ch: 0 });
       },
     });
+    // Local sets can change or finish syncing while we're running. (Waiting for the layout skips the events
+    // Obsidian fires for every file while starting.)
+    const local = debounce(async () => {
+      if (this.job || !(await this.loadingPromise)) return;  // not loaded yet: the next use reads the folder
+      if (((await this.pack.local())?.key ?? '') !== this.pack.localKey) await this.reload();
+    }, 3000, true);
+    this.app.workspace.onLayoutReady(() => {
+      for (const event of ['create', 'modify', 'delete'])
+        this.registerEvent(this.app.vault.on(event, f => { if (f.path.startsWith(`${LOCAL}/`)) local(); }));
+    });
     this.addRibbonIcon('shapes', 'Ice Drawing glyphs', () => this.openExplorer());
 
     const update = debounce(() => { for (const x of this.explorers) x.refresh(); }, 120);
@@ -86,6 +96,16 @@ export default class IceDrawingPlugin extends Plugin {
     const p = this.loadingPromise;
     p.then(r => { if (!r && this.loadingPromise === p) this.loadingPromise = null; });
     return p;
+  }
+
+  // Loads the glyphs again and redraws with them.
+  async reload() {
+    await this.loadingPromise;  // a load of the previous glyphs mustn't finish after the new one's
+    this.loaded = null; this.loadingPromise = null;
+    if (!(await this.registry())) return false;
+    for (const b of this.blocks) b.draw();
+    for (const x of this.explorers) x.remount();
+    return true;
   }
 
   async drawBlock(el, source) {
@@ -132,11 +152,7 @@ export default class IceDrawingPlugin extends Plugin {
           : `${p.done}/${p.total} files, ${p.totalBytes ? `${mb(p.bytesDone)} of ${mb(p.totalBytes)} MB` : `${mb(p.fetchedBytes)} MB downloaded`}. Keep Obsidian open.`),
       });
       if (result.changed) {
-        await this.loadingPromise;  // a load of the previous pack mustn't finish after the new one's
-        this.loaded = null; this.loadingPromise = null;
-        if (!(await this.registry())) throw new Error('the downloaded pack could not be read');
-        for (const b of this.blocks) b.draw();
-        for (const x of this.explorers) x.remount();
+        if (!(await this.reload())) throw new Error('the downloaded pack could not be read');
       }
       await this.pack.collect();
       end = !result.changed ? 'glyphs are up to date.' : had?.format === 2 ? `glyphs updated (${mb(result.fetchedBytes)} MB).` : 'glyphs ready.';
@@ -265,6 +281,9 @@ class IceSettings extends PluginSettingTab {
           : `${count.toLocaleString()} glyphs, loaded in ${Math.round(loadMs)} ms.`
             + (searchMs === undefined ? '' : ` Last search (“${query}”): ${Math.round(searchMs)} ms.`));
       if (!plugin.loaded) timing.addButton(b => b.setButtonText('Load now').onClick(async () => { await plugin.registry(); this.display(); }));
+      if (plugin.loaded) containerEl.createEl('p', { text: plugin.pack.localSets.length
+        ? `Also from ${LOCAL}/: ${plugin.pack.localSets.map(s => s.label).join(', ')}.`
+        : `Nothing added from ${LOCAL}/ (absent, or not fully synced).` });
       // Several of the sets' licences ask for attribution.
       containerEl.createEl('p', { text: 'Artwork in the pack:' });
       const list = containerEl.createEl('ul', { cls: 'ice-sets' });

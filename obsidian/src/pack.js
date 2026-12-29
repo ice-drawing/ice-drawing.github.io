@@ -8,6 +8,7 @@ import { requestUrl } from 'obsidian';
 import { Registry } from '../../js/glyphs.js';
 import { prepareSvg } from '../../js/inline-svg.js';
 
+export const LOCAL = 'ice-drawing-pack-local';  // at the vault root; see scripts/bundle_local.py
 const SITE = 'https://ice-drawing.github.io/';
 const EXCLUDED = ['nounproject'];  // licensed for local use only: it must never be downloaded
 const FORMAT = 2;
@@ -31,6 +32,20 @@ export class Pack {
     this.shards = new Map(); this.cached = 0;  // least recently used first
     this.waiting = new Map();  // element -> glyph, not yet scrolled into view
     this.dirs = new Set();
+    this.localKey = '';  // of the local sets in the loaded registry
+    this.localSets = [];
+  }
+
+  // The vault's own sets (see scripts/bundle_local.py), or null when there are none or they're only partly synced.
+  // `key` changes whenever what would be loaded does.
+  async local() {
+    try {
+      const text = await this.adapter.read(`${LOCAL}/manifest.json`), m = JSON.parse(text);
+      if (m.format !== 1) return null;
+      for (const { f, n } of Object.values(m.files))
+        if ((await this.adapter.stat(`${LOCAL}/${f}`))?.size !== n) return null;
+      return { ...m, key: text };
+    } catch { return null; }
   }
 
   async json(name) {
@@ -228,19 +243,32 @@ export class Pack {
   async loadRegistry() {
     const cur = await this.current();
     if (!cur) throw new Error('no glyph pack');
-    const made = { 'data/sources.json': cur.sources, 'data/bundles.json': cur.bundles };
+    // Local sets go where the site's source order has them, so bare ids resolve as they do on localhost.
+    const local = await this.local();
+    const added = local?.sources.filter(s => !cur.sources.some(x => x.id === s.id)) ?? [];
+    const rank = s => (local.order.indexOf(s.id) + 1) || Infinity;
+    const sources = added.length ? [...cur.sources, ...added].sort((a, b) => rank(a) - rank(b)) : cur.sources;
+    const bundles = { ...cur.bundles }, files = {};
+    for (const [path, x] of Object.entries(cur.files)) files[path] = { ...x, f: `${this.dir}/${x.f}` };
+    if (added.length) {
+      for (const s of added) if (local.bundles[s.id]) bundles[s.id] = local.bundles[s.id];
+      for (const [path, x] of Object.entries(local.files)) files[path] = { ...x, f: `${LOCAL}/${x.f}` };
+    }
+    const made = { 'data/sources.json': sources, 'data/bundles.json': bundles };
     const get = async url => {
       const path = sitePath(url);
-      const text = made[path] ? JSON.stringify(made[path]) : await this.adapter.read(`${this.dir}/${cur.files[path].f}`);
+      const text = made[path] ? JSON.stringify(made[path]) : await this.adapter.read(files[path].f);
       return { ok: true, text: async () => text, json: async () => JSON.parse(text) };
     };
     const registry = await new Registry().load('data/sources.json',
       { get, page: VIRTUAL, pause: () => new Promise(r => setTimeout(r)) });
     await registry.ready;
     // All or nothing: with a source missing, bare ids would silently resolve differently.
-    const missing = cur.sources.filter(s => !registry.sources.some(x => x.id === s.id));
+    const missing = sources.filter(s => !registry.sources.some(x => x.id === s.id));
     if (missing.length || !registry.all.length) throw new Error(`can't read ${missing.map(s => s.id).join(', ') || 'any glyphs'}`);
-    this.files = cur.files;
+    this.files = files;
+    this.localKey = local?.key ?? '';
+    this.localSets = added;
     this.clearCache();
     return registry;
   }
@@ -254,7 +282,7 @@ export class Pack {
     const rec = this.files[sitePath(url)];
     if (!rec) return Promise.reject(new Error(`not in the pack: ${sitePath(url)}`));
     entry = { size: rec.n ?? 4e5 };
-    entry.svgs = this.adapter.read(`${this.dir}/${rec.f}`)
+    entry.svgs = this.adapter.read(rec.f)
       .then(t => new Map(Object.entries(JSON.parse(t)).map(([k, svg]) => [new URL(k, root).href, svg])));
     entry.svgs.catch(() => { if (this.shards.get(url) === entry) { this.shards.delete(url); this.cached -= entry.size; } });
     this.shards.set(url, entry);

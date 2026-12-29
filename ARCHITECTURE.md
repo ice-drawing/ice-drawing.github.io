@@ -103,6 +103,9 @@ and `setArtLoader` in `render.js`.
   Sync should leave them alone (it carries only those three files and `data.json`: read from the app's 1.16.2 code,
   undocumented; other sync tools would pick the pack up). Install state lives there too (`pack/installed.json`), never in the synced `data.json`.
   Every set in the live `data/sources.json` is included except the Noun Project, which `pack.js` excludes by name.
+- **Local-only sets come from the vault**, `ice-drawing-pack-local/`, written by `scripts/bundle_local.py`. At the
+  vault root rather than in the plugin folder so that Obsidian Sync carries it, and apart from `pack/` so updates
+  leave it alone. A partly synced folder is ignored as a whole.
 - **Updates never overwrite.** New files are stored by hash (`pack/files/<hash>`), and `installed.json`, which maps
   the site's paths to local files, is rewritten only when everything is in. A cancelled or failed download leaves
   the old pack whole; `pending.json` lists what is already here. Old files are deleted after the new pack loads.

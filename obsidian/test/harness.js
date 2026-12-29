@@ -27,7 +27,7 @@ window.run = async () => {
   const adapter = memoryAdapter(), files = adapter.files;
   const editor = editorFor('intro\n```ice\n{maki/cafe} 🍎→ {openmoji/ice:fh}\n\n```\nafter');
   const view = Object.assign(new MarkdownView(), { editor, getMode: () => 'source' });
-  const app = { vault: { adapter }, workspace: { getActiveViewOfType: () => view, getMostRecentLeaf: () => null, on: () => null } };
+  const app = { vault: { adapter, on: () => null }, workspace: { onLayoutReady: f => f(), getActiveViewOfType: () => view, getMostRecentLeaf: () => null, on: () => null } };
   const plugin = new Plugin(app, { dir: 'p' });
   await plugin.onload();
 

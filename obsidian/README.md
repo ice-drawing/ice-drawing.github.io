@@ -32,6 +32,20 @@ The first time, on each device, the plugin asks to download the glyphs (about 11
 every set on the website except the Noun Project. An interrupted download continues where it stopped; on a phone,
 keep Obsidian in the foreground. The settings tab shows progress, checks for updates, and credits the artists.
 
+### Local-only sets
+
+To use sets that can't be published, such as your Noun Project icons, run this from the repository:
+
+```sh
+python3 scripts/bundle_local.py /path/to/vault
+```
+
+It writes `ice-drawing-pack-local/` at the top of the vault, and the plugin loads it on top of the downloaded pack.
+Run it again after adding icons. These icons are licensed for your own use, so keep the vault private.
+
+To have Obsidian Sync carry the folder to your other devices, turn on **Settings → Sync → Sync all other types**
+on each of them (the files are JSON).
+
 ## Install
 
 The plugin isn't in Obsidian's community directory yet, so build it yourself:

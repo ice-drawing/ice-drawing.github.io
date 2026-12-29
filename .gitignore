@@ -3,3 +3,4 @@ sources/.cache/
 sources/nounproject
 node_modules/
 obsidian/dist/
+__pycache__/

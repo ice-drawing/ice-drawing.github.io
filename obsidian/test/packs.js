@@ -34,6 +34,26 @@ export async function packTests(plugin, check) {
   const reg = await plugin.registry();
   check('bare ids as on the site', reg.get('dash-paren').source === 'custom' && reg.get('cafe').source === live.find(s => reg.byKey.has(`${s.id}/cafe`)).id && reg.get('account').source === 'mdi');
 
+  // Local sets from the vault folder: ignored until complete, then loaded in the site's source order.
+  {
+    const a = pack.adapter, index = '{"id":"cafe","name":"Local cafe","file":"a.svg"}\n{"id":"only-local","name":"x","file":"a.svg"}\n';
+    const shard = JSON.stringify({ 'sources/nounproject/a.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' });
+    const manifest = { format: 1, order: ['nounproject', ...live.map(s => s.id).filter(x => x !== 'nounproject')],
+      sources: [{ id: 'nounproject', label: 'Local', url: '../sources/nounproject/x.jsonl' }],
+      bundles: { nounproject: { len: index.length, urls: ['s.json'], of: 'ĀĀ' } },
+      files: { 'sources/nounproject/x.jsonl': { f: 'i.jsonl', n: index.length }, 's.json': { f: 's.json', n: shard.length } } };
+    await a.mkdir('ice-drawing-pack-local');
+    await a.write('ice-drawing-pack-local/manifest.json', JSON.stringify(manifest));
+    await a.write('ice-drawing-pack-local/i.jsonl', index);
+    check('partly synced local folder is ignored', !(await pack.loadRegistry()).get('only-local'));
+    await a.write('ice-drawing-pack-local/s.json', shard);
+    const r = await pack.loadRegistry(), el = document.createElement('span');
+    await pack.draw(el, r.get('only-local'), false);
+    check('local set loads with art, first in order', r.get('cafe').source === 'nounproject' && !el.classList.contains('noart'));
+    for (const f of ['manifest.json', 'i.jsonl', 's.json']) await a.remove(`ice-drawing-pack-local/${f}`);
+    await pack.loadRegistry();
+  }
+
   // Memory bound: draw art from every set's shards.
   pack.cacheLimit = 2e6;
   const bySh = [...new Map(reg.all.filter(g => g.shard).map(g => [g.shard.url, g])).values()];
