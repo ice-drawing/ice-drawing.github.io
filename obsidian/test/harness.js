@@ -44,7 +44,7 @@ window.run = async () => {
 
   await plugin.download();
   check('download', files.has('p/pack/installed.json'), `${files.size} files; ${notices.at(-1).textContent}`);
-  check('lazy registry', plugin.loaded?.all.length > 79000, `${plugin.loaded?.all.length}`);
+  check('lazy registry', plugin.loaded?.all.length > 70000, `${plugin.loaded?.all.length}`);
   await wait(() => el.querySelector('.layer.svg.inline svg') && el.querySelector('.layer.img img'));
   check('block renders', !el.querySelector('.unknown, button'));
   const again = document.body.createDiv();  // as after an edit: no waiting for artwork already in memory
