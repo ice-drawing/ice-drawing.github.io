@@ -47,9 +47,8 @@
 .ice-explorer button.cell { height: 50px; width: auto; min-width: 0; display: grid; place-items: center; font-size: 30px; line-height: 1; border: 1px solid transparent; border-radius: var(--radius-s); background: none; box-shadow: none; padding: 0; color: var(--text-normal); }
 .ice-explorer button.cell:hover, .ice-explorer button.cell:focus-visible { border-color: var(--interactive-accent); }
 .ice-explorer .cell .noart { font-size: 9px; color: var(--text-muted); overflow: hidden; }
-.ice-explorer .detail { flex: none; height: 56px; overflow: auto; border-top: 1px solid var(--background-modifier-border); padding: 4px 10px; font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.ice-explorer .detail { flex: none; height: 72px; overflow: auto; border-top: 1px solid var(--background-modifier-border); padding: 4px 10px; font-size: var(--font-ui-smaller); color: var(--text-muted); }
 .ice-explorer .detail b { color: var(--text-normal); }
-.ice-explorer .detail .k { display: none; }
 
 /* Narrow (sidebar, phone): the tree becomes a strip that scrolls sideways. */
 @container (max-width: 480px) {
